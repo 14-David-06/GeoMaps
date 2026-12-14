@@ -5,8 +5,13 @@
 //
 // Que hace:
 // - Al instalarse guarda la app ENTERA en el telefono. Si un solo archivo
-//   falla, la instalacion falla completa y se reintenta la proxima vez: una
-//   app guardada a medias abre en el lote y se cae en la primera pantalla.
+//   falla, la instalacion falla y se reintenta la proxima vez: una app
+//   guardada a medias abre en el lote y se cae en la primera pantalla. Lo
+//   que alcanzo a bajar queda, y el reintento sigue desde ahi: con senal de
+//   una raya, 14 MB de un tiron pueden no salir nunca.
+// - Cada archivo que baja se compara con el sha256 del build. Si no es el
+//   mismo -un despliegue a medio propagar, una red que corta-, no se guarda:
+//   una app con piezas de dos versiones no arranca.
 // - Sirve la app desde lo guardado, con o sin senal. Toda pagina de la app es
 //   index.html (las pantallas van despues del #), salvo instalar.html.
 // - No toca el API (/v1/...) ni las imagenes del mapa de otros dominios: de
@@ -39,7 +44,8 @@ async function avisar(mensaje) {
 
 // La copia de [ruta] que ya guardo una version anterior, si tiene el mismo
 // contenido. Asi una actualizacion baja solo lo que cambio (main.dart.js) y
-// no otra vez los 7 MB de CanvasKit por senal rural.
+// no otra vez los 7 MB de CanvasKit por senal rural. Sirve tambien lo que
+// alcanzo a bajar una version que no termino de instalarse.
 async function copiaVieja(url, hash) {
   for (const nombre of await caches.keys()) {
     if (!nombre.startsWith(PREFIJO) || nombre === CACHE) continue;
@@ -49,13 +55,28 @@ async function copiaVieja(url, hash) {
   return null;
 }
 
-// Una respuesta lista para guardar: completa, sin redireccion (Safari no
-// acepta servir una respuesta "redirected" a una navegacion) y marcada con su
-// hash para la proxima actualizacion.
-async function limpia(r, hash) {
+async function sha256(datos) {
+  const resumen = new Uint8Array(await crypto.subtle.digest('SHA-256', datos));
+  return Array.from(resumen, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Lo que no se copia de la respuesta del servidor: describen como viajo el
+// archivo (comprimido, de tal largo), y lo guardado ya esta descomprimido.
+// Safari corta una respuesta que dice medir menos de lo que trae.
+const DEL_VIAJE = ['content-encoding', 'content-length', 'transfer-encoding'];
+
+// Una respuesta lista para guardar: la que se publico (mismo sha256), completa,
+// sin redireccion (Safari no acepta servir una respuesta "redirected" a una
+// navegacion) y marcada con su hash para la proxima actualizacion.
+async function limpia(r, ruta, hash) {
+  const datos = await r.arrayBuffer();
+  if ((await sha256(datos)) !== hash) {
+    throw new Error(`${ruta}: llego distinto de lo publicado`);
+  }
   const cabeceras = new Headers(r.headers);
+  for (const c of DEL_VIAJE) cabeceras.delete(c);
   cabeceras.set('x-geomaps-sha256', hash);
-  return new Response(await r.blob(), {
+  return new Response(datos, {
     status: 200,
     statusText: 'OK',
     headers: cabeceras,
@@ -73,15 +94,19 @@ async function guardarTodo() {
     while (siguiente < ARCHIVOS.length) {
       const [ruta, bytes, hash] = ARCHIVOS[siguiente++];
       const url = direccion(ruta);
-      let r = await copiaVieja(url, hash);
-      if (!r) {
-        // no-cache: pregunta al servidor si cambio. Si es lo mismo que la app
-        // acaba de bajar, contesta 304 y no se vuelve a bajar.
-        const red = await fetch(new Request(url, { cache: 'no-cache' }));
-        if (!red.ok) throw new Error(`${ruta}: el servidor respondio ${red.status}`);
-        r = await limpia(red, hash);
+      // Ya estaba: lo bajo un intento anterior de esta misma version.
+      const ya = await cache.match(url);
+      if (!ya || ya.headers.get('x-geomaps-sha256') !== hash) {
+        let r = await copiaVieja(url, hash);
+        if (!r) {
+          // no-cache: pregunta al servidor si cambio. Si es lo mismo que la
+          // app acaba de bajar, contesta 304 y no se vuelve a bajar.
+          const red = await fetch(new Request(url, { cache: 'no-cache' }));
+          if (!red.ok) throw new Error(`${ruta}: el servidor respondio ${red.status}`);
+          r = await limpia(red, ruta, hash);
+        }
+        await cache.put(url, r);
       }
-      await cache.put(url, r);
       hechos += bytes;
       const ahora = Date.now();
       if (ahora - ultimoAviso > 250 || hechos === total) {
@@ -97,9 +122,10 @@ async function guardarTodo() {
 self.addEventListener('install', (e) => {
   e.waitUntil(
     guardarTodo().catch(async (error) => {
-      // Nada a medias: se borra lo que alcanzo a guardar y la instalacion
-      // falla. El navegador la reintenta en la proxima visita con senal.
-      await caches.delete(CACHE);
+      // La instalacion falla y esta version no se usa: nada a medias. Lo que
+      // alcanzo a guardar se queda para el reintento, que el navegador hace
+      // en la proxima visita con senal. Si antes sale otra version, la que se
+      // active borra esta cache con las demas.
       await avisar({ tipo: 'fallo', version: VERSION, mensaje: String(error) });
       throw error;
     })

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -108,8 +109,11 @@ class BotonActualizar extends ConsumerWidget {
     final estado = ref.watch(actualizacionProvider);
     final notifier = ref.read(actualizacionProvider.notifier);
     final desdePlay = ref.watch(versionLocalProvider)?.desdePlay ?? false;
-    // El tamano es el del APK del bucket; Play baja otra cosa, mas chica.
-    final tamano = desdePlay ? '' : estado.publicada?.tamanoLegible ?? '';
+    // El tamano es el del APK del bucket; Play baja otra cosa, mas chica, y
+    // la app web del iPhone solo lo que cambio de la version anterior.
+    final tamano = desdePlay || kIsWeb
+        ? ''
+        : estado.publicada?.tamanoLegible ?? '';
     final colores = Theme.of(context).colorScheme;
 
     return Column(

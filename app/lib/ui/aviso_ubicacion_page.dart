@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,11 +47,17 @@ class AvisoUbicacionPage extends ConsumerWidget {
                   ),
                   const _Punto(
                     icono: Icons.timeline,
-                    texto:
-                        'Para grabar recorridos, poligonos y viajes de camion. '
-                        'Durante un viaje sigue grabando con la pantalla '
-                        'apagada, siempre con una notificacion visible, y se '
-                        'detiene cuando lo terminas.',
+                    texto: kIsWeb
+                        // En el iPhone la app web no tiene ubicacion con la
+                        // pantalla bloqueada: el aviso no puede prometer ni
+                        // advertir otra cosa.
+                        ? 'Para grabar recorridos y poligonos, solo mientras '
+                              'GeoMaps esta abierta en la pantalla. Con el '
+                              'telefono bloqueado no usa tu ubicacion.'
+                        : 'Para grabar recorridos, poligonos y viajes de '
+                              'camion. Durante un viaje sigue grabando con la '
+                              'pantalla apagada, siempre con una notificacion '
+                              'visible, y se detiene cuando lo terminas.',
                   ),
                   const _Punto(
                     icono: Icons.cloud_upload_outlined,

@@ -101,10 +101,18 @@ real del build: cada archivo con su peso y su sha256.
 
 - **Al instalarse guarda la app entera** (unos 14 MB, 38 archivos): `index.html`, el
   codigo, CanvasKit, las fuentes, los datos del predio, `sqlite3.wasm` y
-  `drift_worker.js`. Si un solo archivo falla, la instalacion falla completa y
-  se reintenta la proxima vez que se abra con senal. Mientras tanto, el inicio
+  `drift_worker.js`. Si un solo archivo falla, la instalacion falla y esa
+  version no se usa: nunca queda una app a medias. **Lo que alcanzo a bajar
+  se conserva** y el reintento sigue desde ahi, solo, cada 2 minutos con la
+  app abierta, o la proxima vez que se abra con senal. Con una raya de senal,
+  bajar 14 MB de un tiron podia no salir nunca. Mientras tanto, el inicio
   muestra "Guardando GeoMaps en el telefono: N %" y al terminar "Listo. Ya
   podes usar GeoMaps sin senal".
+- **Cada archivo se compara con el sha256 del build** antes de guardarlo. Si
+  llega otra cosa (un despliegue a medio propagar, un corte a mitad), no se
+  guarda y la instalacion se reintenta: una app con piezas de dos versiones
+  no arranca. Se guardan sin `Content-Length` ni `Content-Encoding`, que
+  hablan de como viajo el archivo comprimido y no de lo guardado.
 - **Sirve la app desde lo guardado**, con o sin senal. Toda navegacion dentro
   de `/geomaps/` responde con `index.html` (las pantallas van despues del
   `#`), salvo `instalar.html`. Las respuestas se guardan sin redireccion:
@@ -118,7 +126,8 @@ real del build: cada archivo con su peso y su sha256.
    cambia si cambio algo.
 2. La version nueva se baja **entera** en segundo plano, en su propia cache.
    Los archivos que no cambiaron (CanvasKit, por ejemplo) se copian de la
-   version anterior por su sha256, sin volver a bajarlos.
+   version anterior por su sha256, sin volver a bajarlos. Si se corta, sigue
+   desde donde quedo en el proximo intento.
 3. El inicio muestra "Hay una version nueva de GeoMaps" con **Actualizar
    ahora**. Nunca se recarga sola: no puede pasar en mitad de un recorrido.
 4. Al aceptar, la version nueva se activa, borra las caches de versiones
@@ -134,6 +143,37 @@ almacen del navegador (OPFS o IndexedDB, el que tenga el iPhone). Lo que se
 marca sin senal queda ahi y sube con el mismo sincronizador de siempre al
 volver la red; el backend hace upsert por UUID, asi que un reintento no
 duplica.
+
+### Subir lo pendiente sin cerrar la app
+
+En el iPhone el navegador casi nunca avisa que "volvio la red": el telefono
+sigue enganchado a la antena aunque no pasen datos, y para Safari hay
+conexion todo el tiempo. Por eso, en la app web (y solo ahi; en Android sigue
+como estaba):
+
+- Si un intento no llego al servidor (sin conexion, sin respuesta a tiempo o
+  un 5xx), **se reintenta solo** a los 30 s, 1, 2 y 5 minutos, y de ahi cada
+  5 minutos mientras la app este abierta. Un dato que el servidor rechazo o
+  una sesion vencida no se reintentan: reintentar no los arregla.
+- **Cada vez que la app vuelve al frente** se prueba en el acto (no mas de una
+  vez cada 15 s). Ver `lib/state/reintento_subida.dart`.
+
+### Lo que se esta grabando
+
+Un recorrido en curso se guarda en la base cada 15 puntos. En el iPhone,
+ademas, **se guarda en el momento en que la app sale de la pantalla** (se
+bloquea el telefono, se abre otra app): iOS congela la app y despues la puede
+cerrar sin avisar, y lo que no estaba en la base se perdia. Al volver a
+abrirla, la app ofrece seguir el recorrido.
+
+### Las imagenes del mapa
+
+La cache `geomaps-teselas` guarda lo que se miro con senal, con un tope de
+8000 imagenes (150 a 250 MB, mas que un predio entero a nivel 18). Pasado el
+tope se van las que se guardaron hace mas tiempo; una imagen que se vuelve a
+mirar despues de vencida se renueva y vuelve al final de la fila. Si el
+navegador avisa que se lleno el espacio, se suelta un cuarto de las imagenes
+y se reintenta: sin lugar, tampoco entraria la proxima version de la app.
 
 Los dos archivos tienen que ser de la version de `sqlite3` y `drift` del
 `pubspec.lock`: el script baja uno y compila el otro, y los guarda en
@@ -174,9 +214,11 @@ En el iPhone no se puede inspeccionar Safari sin una Mac. En la app web, en
 **Mi cuenta**, la ultima linea es la version ("GeoMaps web 0.2.6"): tocada
 **siete veces seguidas** abre el diagnostico, con la version de la app y la
 guardada, si esta instalada o en Safari, si funciona sin senal y desde cuando,
-el espacio usado y disponible, como abrio la base local (si dice "Solo en
+el espacio usado y disponible, si el navegador prometio no borrarlo
+("Protegido contra borrado"), como abrio la base local (si dice "Solo en
 memoria", lo que se marque se pierde), cuantas imagenes del mapa hay
-guardadas, si esta la zona Guaicaramo y cuantos registros faltan por subir.
+guardadas, si esta la zona Guaicaramo, cuantos registros faltan por subir y
+como salio el ultimo intento de subida.
 
 ## Limitaciones de iOS
 
@@ -191,11 +233,12 @@ guardadas, si esta la zona Guaicaramo y cuantos registros faltan por subir.
   adelante, la ubicacion se corta. Con el mapa abierto la pantalla no se apaga
   sola (Wake Lock, iOS 18.4 o mas nuevo).
 - **Sin Background Sync.** Lo pendiente sube cuando la app esta abierta y con
-  senal, no sola despues.
+  senal (se reintenta sola, ver arriba), no con la app cerrada.
 - **Primer fix lento sin datos.** Sin internet el GPS no tiene ayuda de la red
   y la primera posicion puede tardar minutos al aire libre.
-- **La voz** sale con el sintetizador de iOS; la primera frase puede necesitar
-  un toque previo en la pantalla.
+- **La voz** sale con el sintetizador de iOS. Safari no deja hablar a una
+  pagina antes de que la toquen: con el primer toque en la app,
+  `geomaps_pwa.js` habilita la voz para el resto de la visita.
 
 ## Probarla en la maquina
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../data/db/app_database.dart';
@@ -73,9 +74,14 @@ Future<HerramientaMapa?> elegirHerramienta(
                     color: Colors.red,
                   ),
                   title: const Text('Grabar recorrido'),
+                  // En el iPhone la app web no sabe donde esta con la
+                  // pantalla bloqueada: prometerlo seria perder el viaje.
                   subtitle: const Text(
-                    'Por donde camines o manejes, tambien con la pantalla '
-                    'apagada',
+                    kIsWeb
+                        ? 'Por donde camines o manejes, con la app abierta en '
+                              'la pantalla'
+                        : 'Por donde camines o manejes, tambien con la '
+                              'pantalla apagada',
                   ),
                   onTap: () => elegir(HerramientaMapa.grabarRecorrido),
                 )

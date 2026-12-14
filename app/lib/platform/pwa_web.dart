@@ -96,7 +96,11 @@ abstract final class Pwa {
     try {
       final e = await _puente?.espacio().toDart;
       if (e == null) return null;
-      return EspacioPwa(usado: e.usado.toInt(), cuota: e.cuota.toInt());
+      return EspacioPwa(
+        usado: e.usado.toInt(),
+        cuota: e.cuota.toInt(),
+        protegido: e.protegido,
+      );
     } catch (_) {
       return null;
     }
@@ -234,6 +238,7 @@ extension type _Estado._(JSObject _) implements JSObject {
 extension type _Espacio._(JSObject _) implements JSObject {
   external double get usado;
   external double get cuota;
+  external bool? get protegido;
 }
 
 extension type _Tesela._(JSObject _) implements JSObject {

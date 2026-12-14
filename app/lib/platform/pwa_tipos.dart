@@ -46,8 +46,12 @@ class EstadoPwa {
 /// Cuanto ocupa la app en el telefono y cuanto le deja usar el navegador.
 @immutable
 class EspacioPwa {
-  const EspacioPwa({required this.usado, required this.cuota});
+  const EspacioPwa({required this.usado, required this.cuota, this.protegido});
 
   final int usado;
   final int cuota;
+
+  /// El navegador se comprometio a no borrar lo guardado cuando le falte
+  /// espacio (`navigator.storage.persisted()`). Nulo si no lo dice.
+  final bool? protegido;
 }

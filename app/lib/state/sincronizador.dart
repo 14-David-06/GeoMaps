@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -20,6 +21,7 @@ import '../ui/proveedor_teselas.dart' show reanudarTeselas;
 import 'errores.dart';
 import 'providers.dart';
 import 'red.dart';
+import 'reintento_subida.dart';
 import 'sesion.dart';
 
 /// Lo que la pantalla necesita saber de la subida.
@@ -30,6 +32,7 @@ class EstadoSincronizacion {
     this.subidos = 0,
     this.fallidos = 0,
     this.error,
+    this.reintentable = false,
   });
 
   final bool subiendo;
@@ -42,6 +45,12 @@ class EstadoSincronizacion {
 
   /// Por que fallo el ultimo intento, en palabras para alguien en el lote.
   final String? error;
+
+  /// El ultimo intento no llego al servidor, o el servidor no pudo atenderlo:
+  /// sin senal, sin respuesta a tiempo, o un error de su lado (5xx). Volver a
+  /// probar en un rato puede salir bien. Un dato que el servidor rechazo, o una
+  /// sesion vencida, no se arregla reintentando y no cuenta.
+  final bool reintentable;
 }
 
 /// Sube a Airtable lo que se hizo sin senal.
@@ -130,6 +139,7 @@ class Sincronizador extends StateNotifier<EstadoSincronizacion> {
     var subidos = 0;
     var enviados = pendientes.length + proyectos.length;
     final errores = <String>[];
+    var reintentable = false;
 
     try {
       // Los proyectos primero: lo que sigue se cuelga de ellos, y un recorrido
@@ -282,6 +292,9 @@ class Sincronizador extends StateNotifier<EstadoSincronizacion> {
         }
       }
     } on ApiError catch (e) {
+      // Un 5xx es el servidor caido o una funcion que se paso de tiempo: lo
+      // mismo que no tener senal, para el que esta en el lote.
+      reintentable = e.codigo >= 500;
       errores.add(
         e.sesionInvalida
             ? 'La sesion vencio. Volve a entrar con senal; lo guardado no se '
@@ -289,12 +302,15 @@ class Sincronizador extends StateNotifier<EstadoSincronizacion> {
             : e.mensaje,
       );
     } on TimeoutException {
+      reintentable = true;
       errores.add('El servidor no contesto a tiempo. Se reintenta solo.');
     } on SocketException {
+      reintentable = true;
       errores.add('Sin conexion con el servidor. Se reintenta con senal.');
     } on http.ClientException catch (e) {
       // En el navegador un corte de red llega asi y no como SocketException.
       // En Android queda el mensaje de siempre.
+      reintentable = true;
       errores.add(
         kIsWeb ? 'Sin conexion con el servidor. Se reintenta con senal.' : '$e',
       );
@@ -311,6 +327,7 @@ class Sincronizador extends StateNotifier<EstadoSincronizacion> {
       subidos: subidos,
       fallidos: fallidos,
       error: errores.isEmpty ? null : errores.join('\n'),
+      reintentable: reintentable,
     );
   }
 
@@ -500,4 +517,31 @@ final sincronizacionAutomaticaProvider = Provider<void>((ref) {
       );
     }
   }, fireImmediately: true);
+
+  // En el iPhone, ademas, se reintenta sola si no llego al servidor, se
+  // prueba cada vez que la app vuelve al frente y al rato de guardar algo
+  // nuevo: alla el aviso de "volvio la red" casi nunca llega (ver
+  // ReintentoSubida). En Android sigue como antes.
+  if (kIsWeb) {
+    final reintento = ReintentoSubida(
+      () => unawaited(ref.read(sincronizadorProvider.notifier).sincronizar()),
+    );
+    ref.listen<EstadoSincronizacion>(sincronizadorProvider, (antes, ahora) {
+      if ((antes?.subiendo ?? false) && !ahora.subiendo) {
+        reintento.alTerminar(reintentable: ahora.reintentable);
+      }
+    });
+    ref.listen<AsyncValue<int>>(pendientesProvider, (antes, ahora) {
+      final habia = antes?.valueOrNull;
+      final hay = ahora.valueOrNull;
+      // Subio la cuenta: se guardo algo. La primera lectura no cuenta; de
+      // lo que ya estaba se ocupa el intento del arranque.
+      if (habia != null && hay != null && hay > habia) reintento.pronto();
+    });
+    final ciclo = AppLifecycleListener(onResume: reintento.alVolver);
+    ref.onDispose(() {
+      reintento.cancelar();
+      ciclo.dispose();
+    });
+  }
 });

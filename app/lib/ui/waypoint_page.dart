@@ -243,11 +243,14 @@ class _DialogoPuntoState extends State<_DialogoPunto> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancelar'),
         ),
-        OutlinedButton.icon(
-          onPressed: () => _guardar(conFoto: true),
-          icon: const Icon(Icons.photo_camera_outlined),
-          label: const Text('Guardar con foto'),
-        ),
+        // Las fotos son archivos del telefono: en la app web del iPhone no
+        // hay donde guardarlas.
+        if (!kIsWeb)
+          OutlinedButton.icon(
+            onPressed: () => _guardar(conFoto: true),
+            icon: const Icon(Icons.photo_camera_outlined),
+            label: const Text('Guardar con foto'),
+          ),
         FilledButton(onPressed: _guardar, child: const Text('Guardar')),
       ],
     );

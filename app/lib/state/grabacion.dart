@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -317,6 +319,24 @@ class Grabador extends StateNotifier<EstadoGrabacion> {
     }
   }
 
+  /// Deja en la base lo grabado hasta ahora, sin esperar a juntar
+  /// [guardarCada] puntos.
+  ///
+  /// Es para la app web del iPhone: ahi la app se congela apenas sale de la
+  /// pantalla -se bloquea el telefono, se abre otra app- y el sistema la
+  /// puede cerrar despues sin avisar. Lo que no quedo en la base antes de
+  /// irse se pierde.
+  Future<void> guardarYa() async {
+    final codigo = state.codigo;
+    if (codigo == null || _gps == null || _sinGuardar == 0) return;
+    _sinGuardar = 0;
+    await _trazados.guardarAvance(
+      codigo,
+      List.of(_puntos),
+      propiedades: state.propiedades,
+    );
+  }
+
   EstadoGrabacion _con({
     double? precision,
     int? puntos,
@@ -359,7 +379,7 @@ class Grabador extends StateNotifier<EstadoGrabacion> {
 final grabadorProvider = StateNotifierProvider<Grabador, EstadoGrabacion>((
   ref,
 ) {
-  return Grabador(
+  final grabador = Grabador(
     ref.watch(trazadosRepositoryProvider),
     ref.watch(sesionProvider.select((e) => e.sesion?.codigoUsuario)),
     () => ref.read(sincronizadorProvider.notifier).sincronizar(),
@@ -372,4 +392,14 @@ final grabadorProvider = StateNotifierProvider<Grabador, EstadoGrabacion>((
       decir: (frase) => ref.read(locutorProvider).decir(frase),
     ),
   );
+  // En el iPhone la app web no graba con la pantalla bloqueada y puede no
+  // volver: al salir de la pantalla se guarda lo que haya. En Android la
+  // grabacion sigue en segundo plano y no hace falta.
+  if (kIsWeb) {
+    final ciclo = AppLifecycleListener(
+      onHide: () => unawaited(grabador.guardarYa()),
+    );
+    ref.onDispose(ciclo.dispose);
+  }
+  return grabador;
 });

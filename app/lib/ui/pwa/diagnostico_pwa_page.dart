@@ -76,6 +76,7 @@ class _DiagnosticoPwaPageState extends ConsumerState<DiagnosticoPwaPage> {
     final pwa = ref.watch(estadoPwaProvider);
     final version = ref.watch(versionLocalProvider);
     final pendientes = ref.watch(pendientesProvider).valueOrNull;
+    final subida = ref.watch(sincronizadorProvider);
     final zona = ref.watch(zonaGuaicaramoProvider);
     final acopios = ref
         .watch(acopiosPredioProvider('guaicaramo-acopios.json'))
@@ -134,6 +135,13 @@ class _DiagnosticoPwaPageState extends ConsumerState<DiagnosticoPwaPage> {
                     : '${_mb(m!.espacio!.usado)} de '
                           '${_mb(m.espacio!.cuota)} disponibles',
               ),
+              _Dato('Protegido contra borrado', switch (m?.espacio?.protegido) {
+                true => 'Si',
+                false =>
+                  'No: si el telefono se queda sin espacio, puede borrar lo '
+                      'guardado, tambien lo que falte subir.',
+                null => 'No se sabe',
+              }, mal: m?.espacio?.protegido == false),
               _Dato('Base local', switch (motor) {
                 null => 'Sin abrir todavia',
                 'inMemory' => 'Solo en memoria: lo que se guarde se pierde',
@@ -158,6 +166,11 @@ class _DiagnosticoPwaPageState extends ConsumerState<DiagnosticoPwaPage> {
                 'Pendientes por subir',
                 pendientes == null ? 'Contando...' : '$pendientes',
               ),
+              _Dato(
+                'Ultimo intento de subida',
+                _intento(subida),
+                mal: subida.error != null,
+              ),
               _Dato('Navegador', Pwa.navegador),
             ],
           );
@@ -168,6 +181,17 @@ class _DiagnosticoPwaPageState extends ConsumerState<DiagnosticoPwaPage> {
 
   static String _mb(int bytes) =>
       '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+
+  static String _intento(EstadoSincronizacion s) {
+    if (s.subiendo) return 'Subiendo ahora';
+    final cuando = s.ultimaVez;
+    if (cuando == null) return 'Ninguno desde que se abrio la app';
+    final hora =
+        '${cuando.hour.toString().padLeft(2, '0')}:'
+        '${cuando.minute.toString().padLeft(2, '0')}';
+    final como = s.error ?? 'Salio bien (${s.subidos} subidos)';
+    return '${fechaCorta(cuando)}, $hora. $como';
+  }
 }
 
 class _Medidas {

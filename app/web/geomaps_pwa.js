@@ -8,9 +8,12 @@
 // - Avisar cuando hay una version nueva. Nunca recarga sola: se aplica cuando
 //   la persona toca "Actualizar", no en mitad de un recorrido.
 // - Guardar las imagenes del mapa base en la Cache API (`geomaps-teselas`),
-//   que el service worker no borra al actualizar.
+//   que el service worker no borra al actualizar, con un tope para que no
+//   se coman el lugar de la app.
 // - Pedir que el navegador no borre lo guardado y mantener la pantalla
 //   encendida mientras se mira el mapa.
+// - Habilitar la voz de las indicaciones con el primer toque (Safari no deja
+//   hablar antes).
 //
 // Nada de esto pide a otro dominio: la app tiene que arrancar en modo avion.
 (function () {
@@ -110,12 +113,56 @@
         } else if (nuevo.state === 'redundant' && !estado.listaSinSenal) {
           estado.guardando = false;
           estado.error =
-            'No se pudo guardar la app completa en el telefono. Se vuelve a ' +
-            'intentar la proxima vez que se abra con senal.';
+            'No se pudo guardar la app completa en el telefono. Sigue sola ' +
+            'desde donde quedo, en un rato o la proxima vez que se abra con ' +
+            'senal.';
           avisar();
+          reintentarInstalacion();
         }
       });
     });
+  }
+
+  // La primera instalacion fallo (se corto la senal a mitad): con la app
+  // abierta se vuelve a probar cada tanto, sin esperar a que la cierren. Lo
+  // ya bajado no se repite (ver tools/pwa/sw_plantilla.js).
+  var ESPERA_REINSTALAR = 2 * 60 * 1000;
+  var reinstalar = null;
+
+  function reintentarInstalacion() {
+    if (reinstalar) return;
+    reinstalar = setTimeout(function () {
+      reinstalar = null;
+      if (estado.listaSinSenal) return;
+      if (navigator.onLine === false) {
+        reintentarInstalacion();
+        return;
+      }
+      inscribir()
+        .then(function (reg) {
+          // Si ya habia una version andando, register() no busca otra: hay
+          // que pedirlo. Sin ninguna, register() ya empezo a instalar.
+          if (reg.active) return reg.update();
+        })
+        .catch(function () {
+          reintentarInstalacion();
+        });
+    }, ESPERA_REINSTALAR);
+  }
+
+  function inscribir() {
+    return navigator.serviceWorker
+      .register(new URL('sw.js', base()).href, {
+        scope: new URL('./', base()).pathname,
+        updateViaCache: 'none',
+      })
+      .then(function (reg) {
+        if (reg !== registro) {
+          registro = reg;
+          vigilar(reg);
+        }
+        return reg;
+      });
   }
 
   function alMensaje(e) {
@@ -147,22 +194,19 @@
         listo();
       }
     });
-    sw.register(new URL('sw.js', base()).href, {
-      scope: new URL('./', base()).pathname,
-      updateViaCache: 'none',
-    })
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') buscarVersion();
+    });
+    setInterval(buscarVersion, 30 * 60 * 1000);
+    inscribir()
       .then(function (reg) {
-        registro = reg;
-        vigilar(reg);
         if (sw.controller && reg.active) listo();
-        document.addEventListener('visibilitychange', function () {
-          if (document.visibilityState === 'visible') buscarVersion();
-        });
-        setInterval(buscarVersion, 30 * 60 * 1000);
       })
       .catch(function () {
-        // Sin sw.js (un `flutter run`) o sin permiso: la app abre igual,
-        // pero no queda guardada para usar sin senal.
+        // No se pudo ni pedir sw.js: sin senal en la primera visita, o una
+        // app sin sw.js (un `flutter run`). La app abre igual, y se vuelve a
+        // probar en un rato.
+        reintentarInstalacion();
       });
   }
 
@@ -221,9 +265,20 @@
     if (!navigator.storage || !navigator.storage.estimate) {
       return Promise.resolve(null);
     }
-    return navigator.storage.estimate().then(function (e) {
-      return { usado: e.usage || 0, cuota: e.quota || 0 };
-    });
+    var protegido = navigator.storage.persisted
+      ? navigator.storage.persisted().catch(function () {
+          return null;
+        })
+      : Promise.resolve(null);
+    return Promise.all([navigator.storage.estimate(), protegido]).then(
+      function (r) {
+        return {
+          usado: r[0].usage || 0,
+          cuota: r[0].quota || 0,
+          protegido: typeof r[1] === 'boolean' ? r[1] : null,
+        };
+      }
+    );
   }
 
   // ---- Imagenes del mapa ----------------------------------------------------
@@ -268,10 +323,79 @@
         });
         if (modificada != null) h.set('x-geomaps-modificada', String(modificada));
         if (etag) h.set('x-geomaps-etag', etag);
-        return c.put(url, new Response(b, { headers: h }));
+        var poner = function () {
+          return c.put(url, new Response(b, { headers: h }));
+        };
+        return poner().then(
+          function () {
+            if (++guardadasDesdePoda >= PODAR_CADA) {
+              guardadasDesdePoda = 0;
+              podarTeselas(MAX_TESELAS);
+            }
+          },
+          function (error) {
+            if (!error || error.name !== 'QuotaExceededError') throw error;
+            // Se lleno lo que el navegador le da a la app: se sueltan las
+            // imagenes mas viejas y se prueba una vez mas. Si la app no
+            // tiene lugar, tampoco lo tiene la proxima actualizacion.
+            return contarTeselas()
+              .then(function (n) {
+                return podarTeselas(Math.floor(n * 0.75));
+              })
+              .then(poner);
+          }
+        );
       });
     });
   }
+
+  // Cuantas imagenes del mapa se guardan como mucho: unas 8000 son entre 150
+  // y 250 MB, bastante mas que todo un predio a nivel 18. Pasado eso se van
+  // las que se guardaron hace mas tiempo; la Cache API las devuelve en el
+  // orden en que entraron, y una imagen que se renueva vuelve a entrar al
+  // final.
+  var MAX_TESELAS = 8000;
+  var PODAR_CADA = 200;
+  var guardadasDesdePoda = 0;
+  var podando = null;
+
+  function podarTeselas(maximo) {
+    if (!('caches' in window)) return Promise.resolve(0);
+    if (podando) return podando;
+    podando = caches
+      .open(CACHE_TESELAS)
+      .then(function (c) {
+        return c.keys().then(function (llaves) {
+          var sobran = llaves.length - maximo;
+          if (sobran <= 0) return 0;
+          // Un poco mas que lo justo, para no volver a podar enseguida.
+          var viejas = llaves.slice(0, sobran + Math.floor(maximo / 20));
+          return Promise.all(
+            viejas.map(function (r) {
+              return c.delete(r);
+            })
+          ).then(function () {
+            return viejas.length;
+          });
+        });
+      })
+      .catch(function () {
+        return 0;
+      })
+      .then(function (n) {
+        podando = null;
+        return n;
+      });
+    return podando;
+  }
+
+  // Una vez por visita, con la app ya andando: alguien que miro mucho mapa
+  // antes de que existiera el tope queda dentro de el.
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      podarTeselas(MAX_TESELAS);
+    }, 30000);
+  });
 
   function contarTeselas() {
     if (!('caches' in window)) return Promise.resolve(0);
@@ -315,6 +439,27 @@
     }
   });
 
+  // ---- Voz ------------------------------------------------------------------
+
+  // Safari no deja hablar a una pagina hasta que la persona la toque, y en una
+  // ruta las indicaciones salen de lo que hace el GPS, no de un toque: la
+  // primera podia quedar muda. Al primer toque se "dice" algo en silencio, y
+  // con eso la voz queda habilitada el resto de la visita.
+  function habilitarVoz() {
+    document.removeEventListener('touchend', habilitarVoz, true);
+    document.removeEventListener('click', habilitarVoz, true);
+    try {
+      if (!('speechSynthesis' in window)) return;
+      var nada = new SpeechSynthesisUtterance(' ');
+      nada.volume = 0;
+      window.speechSynthesis.speak(nada);
+    } catch (_) {}
+  }
+  if (esIphone()) {
+    document.addEventListener('touchend', habilitarVoz, true);
+    document.addEventListener('click', habilitarVoz, true);
+  }
+
   window.geomapsPwa = {
     base: base,
     instalada: instalada,
@@ -334,6 +479,7 @@
     leerTesela: leerTesela,
     guardarTesela: guardarTesela,
     contarTeselas: contarTeselas,
+    podarTeselas: podarTeselas,
     pantallaEncendida: pantallaEncendida,
   };
 })();

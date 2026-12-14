@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,9 +34,16 @@ Future<bool> iniciarRecorrido(BuildContext context, WidgetRef ref) async {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Se graba por donde vayas, tambien con la pantalla apagada, hasta '
-            'que lo termines. Queda en el telefono y sube solo cuando haya '
-            'senal.',
+            kIsWeb
+                // En el iPhone la app web pierde la ubicacion con la
+                // pantalla bloqueada o con otra app adelante.
+                ? 'Se graba por donde vayas mientras GeoMaps este abierta en '
+                      'la pantalla: si la bloqueas o abris otra app, se corta '
+                      'hasta que vuelvas. Queda en el telefono y sube solo '
+                      'cuando haya senal.'
+                : 'Se graba por donde vayas, tambien con la pantalla apagada, '
+                      'hasta que lo termines. Queda en el telefono y sube solo '
+                      'cuando haya senal.',
           ),
           const SizedBox(height: 16),
           TextField(
