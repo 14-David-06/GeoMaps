@@ -105,6 +105,22 @@ class Settings(BaseSettings):
     # manifiesto, asi que cambiarlos no pide redeploy.
     s3_llave_manifiesto_app: str = "app/version.json"
 
+    # --- App web (iPhone) ---------------------------------------------------
+    # Dominios desde donde la PWA puede llamar a este API, separados por coma.
+    # La PWA servida en /geomaps/ de este mismo dominio no lo necesita. Esto es
+    # para cuando la app se abre en un dominio y el API esta en otro, como la
+    # de produccion contra el servidor de pruebas. Con https y sin barra final.
+    cors_origenes: str = (
+        "https://geo-maps-seven.vercel.app,https://geomaps-pruebas.vercel.app"
+    )
+
+    def origenes_cors(self) -> list[str]:
+        return [
+            o.strip().rstrip("/")
+            for o in self.cors_origenes.split(",")
+            if o.strip()
+        ]
+
     @field_validator("*", mode="before")
     @classmethod
     def _limpiar(cls, valor):

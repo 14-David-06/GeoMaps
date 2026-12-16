@@ -19,6 +19,11 @@ en Vercel:
 La app llama al API en el mismo dominio (`/v1/...`), asi que no hay CORS. Un
 despliegue Preview de Vercel habla con su propio backend, no con produccion.
 
+Si la app se abre en un dominio y el API esta en otro (por ejemplo, un build
+con `API_BASE_WEB` que apunta al servidor de pruebas), el backend tiene que
+aceptar ese dominio en `CORS_ORIGENES` (ver `backend/.env.example`). Sin eso
+Safari corta cada llamada y la app muestra `ClientException: Load failed`.
+
 ## Que hace y que no
 
 En Android la app no cambia: todo lo de la web va detras de `kIsWeb` o de

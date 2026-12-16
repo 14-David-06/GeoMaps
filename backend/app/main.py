@@ -37,6 +37,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -118,6 +119,26 @@ async def rechazar_versiones_bloqueadas(request: Request, call_next):
                 },
             )
     return await call_next(request)
+
+
+# CORS para la app web (iPhone). Lo normal es que la PWA viva en /geomaps/ de
+# este mismo dominio y no lo necesite. Pero si se abre desde otro dominio (el
+# de produccion contra el servidor de pruebas, un Preview, o un build con
+# API_BASE_WEB), Safari primero manda un OPTIONS porque la app agrega
+# X-API-Key y X-App-Version. Sin esto FastAPI responde 405 a ese OPTIONS,
+# Safari corta la llamada y la app muestra "ClientException: Load failed".
+#
+# Se agrega despues del middleware de versiones para quedar por fuera de el:
+# asi responde el OPTIONS antes del chequeo y tambien le pone las cabeceras al
+# 426. No hay cookies (la sesion va en Authorization), por eso sin credentials.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().origenes_cors(),
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-App-Version"],
+    allow_credentials=False,
+    max_age=86400,
+)
 
 
 @app.get("/health")
